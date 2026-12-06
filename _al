@@ -1,0 +1,75 @@
+#compdef al
+# zsh completion for al (see README.md "Tab completion").
+# Subcommands only as the first argument; after "--" everything goes to the agent.
+
+_al() {
+  local curcontext=$curcontext state line
+  local -a commands=(
+    'config:open one of the devenv.yaml files that apply here'
+    'plugin:create or show plugins (create, create-local, show)'
+    'skills:list the skills of the active plugins and open one in VS Code'
+    'instructions:list the loaded instructions files and open one in Typora'
+    'memory:list the injected instructions files with size and tokens'
+    'trust:trust the added dirs (or PATHs) in the Claude config dir'
+    'info:overview of al and the config that applies here'
+  )
+
+  _arguments -S -C \
+    '(--sandbox)--sandbox[start sclaude / scopilot instead of claude / copilot]' \
+    '(--prompt)--prompt[wait for a key press before starting]' \
+    '(- *)--help[show help]' \
+    '1: :->first' \
+    '*:: :->rest' && return
+
+  case $state in
+    first)
+      if (( CURRENT == 2 )); then
+        _describe -t commands 'al command' commands
+      fi
+      _files
+      ;;
+    rest)
+      local -a opts=('--open:open the plugin folder in Finder')
+      (( ${line[(I)--open]} )) && opts=()
+      case $line[1] in
+        config)
+          if (( CURRENT == 2 )); then
+            local -a subs=('create:create ./devenv.yaml with all keys empty')
+            _describe -t commands 'config command' subs
+          elif [[ $words[2] == create ]] && (( $#opts )); then
+            opts=('--open:open the new devenv.yaml')
+            _describe -t arguments argument opts
+          fi
+          return ;;
+        plugin)
+          if (( CURRENT == 2 )); then
+            local -a subs=(
+              'create:create an empty plugin, optionally add it to a devenv.yaml'
+              'create-local:create the local plugin ../.<current folder name>'
+              'show:list the active plugins and open one'
+            )
+            _describe -t commands 'plugin command' subs
+            return
+          fi
+          [[ $words[2] == show ]] && return 1
+          local -a before=(${words[3,CURRENT-1]:#--open})
+          (( $#opts )) && _describe -t arguments argument opts
+          [[ $words[2] == create ]] && (( $#before == 0 )) && _files -/
+          return ;;
+        memory)
+          (( CURRENT == 2 )) || return 1
+          local -a subs=('--all:also the files the agent loads itself')
+          _describe -t arguments argument subs
+          return ;;
+        trust)
+          _files -/
+          return ;;
+        skills|instructions|info)
+          return 1 ;;
+      esac
+      _files
+      ;;
+  esac
+}
+
+_al "$@"

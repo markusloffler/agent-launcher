@@ -1,0 +1,66 @@
+# Example devenv.yaml for al (agent launcher).
+# Place as "devenv.yaml" anywhere between $HOME and your project directory.
+# Deeper files override parent ones per key; all keys are optional per file,
+# but agent must be set somewhere in the chain.
+
+# Display name, shown at the top of al's header.
+name: My Project
+
+# Agent CLI to start: claude | copilot  (--sandbox → sclaude | scopilot)
+agent: claude
+
+# Agent environment (config dir), exported as CLAUDE_CONFIG_DIR / COPILOT_HOME.
+# Relative paths are resolved against the directory of this file; ~ is expanded.
+# If unset, the agent uses its default config dir.
+agent_env: ../agent-env/claude
+
+# Extra arguments for the agent, split shell-style (quotes allowed).
+# They come before any arguments given to al on the command line.
+# A leading ~ in an argument (or after "=" in --opt=~/x) is expanded.
+# Note: this is YAML; quote values that start with *, &, !, @, ` or contain ": " / " #".
+agent_args: '--model opus --add-dir "~/my shared dir"'
+
+# Arguments appended to those inherited from parent devenv.yaml files
+# (agent_args replaces them). Same splitting and ~ expansion as agent_args;
+# within one file, agent_args comes first, then add_agent_args.
+add_agent_args: --add-dir ~/shared
+
+# Extra arguments used only with --sandbox, placed after agent_args.
+# Same replace/append rules: sandbox_agent_args replaces inherited ones,
+# add_sandbox_agent_args appends to them.
+sandbox_agent_args: --dangerously-skip-permissions
+add_sandbox_agent_args: --add-dir ~/sandbox-shared
+
+# Plugins passed as --plugin-dir (with --sandbox also --allow-dir).
+# A bare name resolves to <name> next to this file, else to
+# $AL_PLUGINS_DIR/<name> (default:
+# ~/.config/agent-launcher/plugins, honoring $XDG_CONFIG_HOME); anything containing
+# "/" or starting with "~" is a path relative to this file.
+# plugins replaces inherited plugins, add_plugins appends to them.
+plugins:
+  - my-plugin
+add_plugins:
+  - ./my-plugin
+
+# Instructions for the agent (Markdown), rendered into
+# .devenv/devenv.instructions.md next to the deepest devenv.yaml (before the
+# vars/paths) and loaded like plugin instructions. instructions replaces the
+# text inherited from parent devenv.yaml files, add_instructions appends to it;
+# instructions: "" clears.
+instructions: |
+  Answer in German.
+add_instructions: |
+  Tickets live in Jira project TICKET_PREFIX.
+
+# Values for the agent, rendered into .devenv/devenv.instructions.md next to
+# the deepest devenv.yaml and loaded as instructions; refer to them by name.
+# Merged per name (deeper wins); a name may not be in both vars and paths.
+# Names are uppercase (A-Z, 0-9, _). paths resolve relative to this file
+# (~ expanded).
+vars:
+  TICKET_PREFIX: APP
+paths:
+  NOTES: docs
+
+# GitHub account for `gh auth switch --user`; omit to skip the switch.
+gh_account: my-gh-login
