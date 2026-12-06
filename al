@@ -14,6 +14,8 @@ instructions
 (claude: --add-dir with CLAUDE.md loading enabled, copilot:
 COPILOT_CUSTOM_INSTRUCTIONS_DIRS). Arguments from agent_args (plus
 sandbox_agent_args with --sandbox) in devenv.yaml come before command-line args.
+With --sandbox, the sandbox/add_sandbox blocks (allow-dir, allow-dir-rw,
+profile, open-network) are passed as --<option> <value> after the plugin flags.
 A local plugin in ../.<current folder name> (created by `al plugin create-local`)
 is always added, with --allow-dir-rw under --sandbox.
 instructions/add_instructions (Markdown text) and vars/paths are rendered into .devenv/ next to the deepest
@@ -88,6 +90,15 @@ ARG_KEYS = ("agent_args", "sandbox_agent_args")  # each also has an add_ variant
 LIST_KEYS = ("plugins", "add_plugins")  # YAML list (or a single string)
 MAP_KEYS = ("vars", "paths")  # YAML mapping name: value, merged per name
 TEXT_KEYS = ("instructions", "add_instructions")  # Markdown, rendered into .devenv
+SANDBOX_KEYS = ("sandbox", "add_sandbox")  # mapping option: list, only with --sandbox
+# Options in a sandbox block, each passed as --<option> <value> per entry;
+# True: the values are paths, resolved relative to the devenv.yaml (~ expanded)
+SANDBOX_OPTIONS = {
+    "allow-dir": True,
+    "allow-dir-rw": True,
+    "profile": False,
+    "open-network": False,
+}
 KEYS = (
     "name",
     "agent",
@@ -97,6 +108,7 @@ KEYS = (
     *LIST_KEYS,
     *TEXT_KEYS,
     *MAP_KEYS,
+    *SANDBOX_KEYS,
     "gh_account",
 )
 # Plugin instructions; Copilot loads *.instructions.md from
@@ -183,6 +195,9 @@ class Config:
     args: dict[str, list[str]] = field(
         default_factory=lambda: {key: [] for key in ARG_KEYS}
     )  # agent_args, sandbox_agent_args
+    sandbox: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # sandbox option -> values (paths resolved)
     plugins: list[str] = field(default_factory=list)  # resolved plugin dirs
     local_plugin: str | None = None  # writable under --sandbox (also in plugins)
     instructions: list[str] = field(default_factory=list)  # Markdown blocks
@@ -219,10 +234,34 @@ def string_map(path: Path, key: str, value: object) -> dict[str, str]:
     }
 
 
-def parse_yaml(path: Path) -> dict[str, str | list[str] | dict[str, str]]:
+def sandbox_map(path: Path, key: str, value: object) -> dict[str, list[str]]:
+    """A YAML mapping of sandbox option: list of strings (a single value
+    counts as a one-entry list). Options are not checked here."""
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: {key} must be a mapping of 'option: [values]'")
+    return {
+        str(option): string_list(path, f"{key}.{option}", items)
+        for option, items in value.items()
+        if items is not None
+    }
+
+
+def unknown_sandbox_options(values: dict) -> list[str]:
+    """Options in the sandbox blocks of a parsed devenv.yaml that are not in
+    SANDBOX_OPTIONS, as key.option."""
+    return [
+        f"{key}.{option}"
+        for key in SANDBOX_KEYS
+        if isinstance(values.get(key), dict)
+        for option in values[key]
+        if option not in SANDBOX_OPTIONS
+    ]
+
+
+def parse_yaml(path: Path) -> dict[str, str | list[str] | dict]:
     """Read a devenv.yaml: LIST_KEYS become lists of strings, MAP_KEYS
-    mappings of strings, all other values strings. Empty keys (`key:`) count
-    as not set."""
+    mappings of strings, SANDBOX_KEYS mappings of lists, all other values
+    strings. Empty keys (`key:`) count as not set."""
     try:
         data = yaml.safe_load(path.read_text())
     except yaml.YAMLError as e:
@@ -236,6 +275,8 @@ def parse_yaml(path: Path) -> dict[str, str | list[str] | dict[str, str]]:
         if key in LIST_KEYS
         else string_map(path, key, value)
         if key in MAP_KEYS
+        else sandbox_map(path, key, value)
+        if key in SANDBOX_KEYS
         else scalar(path, key, value)
         for key, value in data.items()
         if value is not None
@@ -319,6 +360,24 @@ def merge_variables(config: Config, path: Path, key: str, entries: dict[str, str
         config.var_sources[name] = path
 
 
+def merge_sandbox(config: Config, path: Path, key: str, options: dict[str, list[str]]) -> None:
+    """Merge a sandbox block of one devenv.yaml into config: `sandbox`
+    replaces the inherited block, `add_sandbox` appends per option. Path
+    options resolve relative to that file (~ expanded)."""
+    if key == "sandbox":
+        config.sandbox = {}
+    for option, items in options.items():
+        if SANDBOX_OPTIONS[option]:
+            items = [str((path.parent / Path(i).expanduser()).resolve()) for i in items]
+        config.sandbox[option] = config.sandbox.get(option, []) + items
+    config.sandbox = {o: config.sandbox[o] for o in SANDBOX_OPTIONS if config.sandbox.get(o)}
+
+
+def sandbox_args(config: Config) -> list[str]:
+    """The sandbox block as flags: --<option> <value> per entry."""
+    return [a for option, items in config.sandbox.items() for i in items for a in (f"--{option}", i)]
+
+
 def load_config(configs: list[Path], strict: bool = True) -> Config:
     """Merge configs shallowest first; deeper files override per key.
 
@@ -326,8 +385,9 @@ def load_config(configs: list[Path], strict: bool = True) -> Config:
     them. For each of ARG_KEYS and plugins, the plain key replaces inherited
     values and the add_ variant appends (after the plain key of the same file).
     instructions replaces inherited instruction text, add_instructions
-    appends. vars and paths merge per name (see merge_variables). Unknown
-    keys are an error, or ignored when not strict (`al info` reports them).
+    appends. vars and paths merge per name (see merge_variables), sandbox
+    blocks per merge_sandbox. Unknown keys and sandbox options are an error,
+    or ignored when not strict (`al info` reports them).
     """
     config = Config()
     if configs:
@@ -342,6 +402,15 @@ def load_config(configs: list[Path], strict: bool = True) -> Config:
                 )
             for key in unknown:
                 values.pop(key)
+        if unknown := unknown_sandbox_options(values):
+            if strict:
+                raise ConfigError(
+                    f"{path}: unknown sandbox option(s) {', '.join(unknown)} "
+                    f"(allowed: {', '.join(SANDBOX_OPTIONS)})"
+                )
+            for key in SANDBOX_KEYS:
+                for option in set(values.get(key, {})) - set(SANDBOX_OPTIONS):
+                    values[key].pop(option)
         for key in ARG_KEYS:
             if key in values:
                 config.args[key] = split_args(path, key, values.pop(key))
@@ -369,6 +438,9 @@ def load_config(configs: list[Path], strict: bool = True) -> Config:
         for key in MAP_KEYS:
             if key in values:
                 merge_variables(config, path, key, values.pop(key))
+        for key in SANDBOX_KEYS:
+            if key in values:
+                merge_sandbox(config, path, key, values.pop(key))
         if "agent_env" in values:
             values["agent_env"] = str(
                 (path.parent / Path(values["agent_env"]).expanduser()).resolve()
@@ -1048,11 +1120,12 @@ def info_chain(configs: list[Path]) -> Rows:
     rows: Rows = []
     for path in configs:
         try:
-            keys = list(parse_yaml(path))
+            values = parse_yaml(path)
+            keys = list(values)
         except ConfigError as e:
             rows.append((tilde(path), warning(str(e))))
             continue
-        unknown = [k for k in keys if k not in KEYS]
+        unknown = [k for k in keys if k not in KEYS] + unknown_sandbox_options(values)
         value = escape(", ".join(k for k in keys if k in KEYS)) or muted("(empty)")
         if unknown:
             value += "  " + warning(f"unknown key(s) {', '.join(unknown)}")
@@ -1110,10 +1183,17 @@ def shown_args(args: list[str]) -> str:
 
 
 def info_args(config: Config) -> Rows:
-    return [
+    rows: Rows = [
         ("agent args", shown_args(config.args["agent_args"]) or muted("(none)")),
         ("sandbox args", shown_args(config.args["sandbox_agent_args"]) or muted("(none)")),
     ]
+    for option, items in config.sandbox.items():
+        for i, item in enumerate(items):
+            shown = p_(item) if SANDBOX_OPTIONS[option] else escape(item)
+            if SANDBOX_OPTIONS[option] and not Path(item).exists():
+                shown += "  " + warning("does not exist")
+            rows.append((f"sandbox {option}" if i == 0 else "", shown))
+    return rows
 
 
 def info_variables(config: Config) -> Rows:
@@ -1335,7 +1415,8 @@ def build_launch(
     plugin_args += inject_instructions(name, instructions, env, warnings)
     if sandbox:
         # sandbox flags first so sclaude/scopilot consume them; .devenv may lie
-        # outside the sandbox's area (al writes it before exec, so read-only)
+        # outside the sandbox's area (al writes it before exec, so read-only);
+        # then the sandbox block from devenv.yaml
         plugin_args = [
             a
             for p in config.plugins + devenv_dirs
@@ -1343,7 +1424,7 @@ def build_launch(
                 "--allow-dir-rw" if p == config.local_plugin else "--allow-dir",
                 p,
             )
-        ] + plugin_args
+        ] + sandbox_args(config) + plugin_args
     config_args = config.args["agent_args"]
     if sandbox:
         config_args = config_args + config.args["sandbox_agent_args"]
@@ -1512,9 +1593,13 @@ add_instructions:
 vars:
 paths:
 
-# Agent sandbox configuration
+# Agent sandbox configuration (only with --sandbox)
 sandbox_agent_args:
 add_sandbox_agent_args:
+# sandbox: replaces the inherited block, add_sandbox: appends per option
+# (allow-dir, allow-dir-rw: paths relative to this file; profile; open-network)
+sandbox:
+add_sandbox:
 
 # Tool configuration
 gh_account:

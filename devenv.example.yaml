@@ -31,6 +31,21 @@ add_agent_args: --add-dir ~/shared
 sandbox_agent_args: --dangerously-skip-permissions
 add_sandbox_agent_args: --add-dir ~/sandbox-shared
 
+# Sandbox options, used only with --sandbox; each entry becomes
+# --<option> <value> (after the plugins' --allow-dir flags). Options:
+# allow-dir, allow-dir-rw (paths relative to this file, ~ expanded),
+# profile (names), open-network (hosts). A single value counts as a
+# one-entry list. sandbox replaces the inherited block, add_sandbox appends
+# to each option; sandbox: {} clears.
+sandbox:
+  allow-dir:
+    - ../shared
+    - ~/reference
+  allow-dir-rw: data
+  profile: play_audio
+add_sandbox:
+  open-network: example.com
+
 # Plugins passed as --plugin-dir (with --sandbox also --allow-dir).
 # A bare name resolves to <name> next to this file, else to
 # $AL_PLUGINS_DIR/<name> (default:

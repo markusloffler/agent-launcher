@@ -33,7 +33,7 @@ al info
   - `copilot`: `AGENTS.md` from the current directory up to the git root; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.github/instructions/**/*.instructions.md` at the git root; `copilot-instructions.md` in the config dir (`agent_env`, else `$COPILOT_HOME`, else `~/.copilot`).
 
   Files are grouped, each group with a subtotal: `plugins` (what al injects: plugin instructions and the `.devenv` file), `local` (the project files) and `global` (config-dir files incl. auto memory). Paths inside the current directory are shown relative to it, others with `~`. Prints a plain table to stdout. Only as the first argument.
-- `al info` prints an overview to stdout and writes nothing. **Global**: the al script, the plugins dir and its plugins (or a warning if it is missing), the `claude`/`sclaude`/`copilot`/`scopilot` and `gh` binaries, the active `gh` user per host (from `hosts.yml`), and the environment variables al reads or sets. **Here**: the `devenv.yaml` chain with the keys each file sets; `name`, `agent`, `agent_env`, `gh_account` with the file each comes from; the plugins (source, instructions, skill count); agent and sandbox args; vars and paths; the `.devenv` state (up to date, stale or not written yet); for claude, whether the git root here and the added dirs are trusted; and a launch preview (command and al-related variables, without `--sandbox`). Problems are shown inline as warnings: unknown keys, unsupported agent, missing binaries, `agent_env` or paths that don't exist, `AGENTS.md` instead of `plugin.instructions.md`, a missing `CLAUDE.md` symlink. File lists are left to `al memory`, `al skills` and `al plugin show`. Only as the first argument.
+- `al info` prints an overview to stdout and writes nothing. **Global**: the al script, the plugins dir and its plugins (or a warning if it is missing), the `claude`/`sclaude`/`copilot`/`scopilot` and `gh` binaries, the active `gh` user per host (from `hosts.yml`), and the environment variables al reads or sets. **Here**: the `devenv.yaml` chain with the keys each file sets; `name`, `agent`, `agent_env`, `gh_account` with the file each comes from; the plugins (source, instructions, skill count); agent and sandbox args, the `sandbox` options (missing paths warned); vars and paths; the `.devenv` state (up to date, stale or not written yet); for claude, whether the git root here and the added dirs are trusted; and a launch preview (command and al-related variables, without `--sandbox`). Problems are shown inline as warnings: unknown keys and sandbox options, unsupported agent, missing binaries, `agent_env` or paths that don't exist, `AGENTS.md` instead of `plugin.instructions.md`, a missing `CLAUDE.md` symlink. File lists are left to `al memory`, `al skills` and `al plugin show`. Only as the first argument.
 - `al trust [PATH...]` (claude only) marks directories as trusted in the config dir that applies here: `hasTrustDialogAccepted` in `<agent_env or $CLAUDE_CONFIG_DIR>/.claude.json`, else `~/.claude.json`. Without PATHs it trusts the dirs al passes via `--add-dir` (instruction plugins, `.devenv`). Each path is widened to its git root, as Claude does when started there. This stops the per-session trust prompt for those dirs; run it once per config dir. Run it while no Claude session of that config dir is open, which could overwrite the file. Only as the first argument.
 - In all pickers, Esc (like Ctrl-C) aborts.
 - `AL_DEBUG=1` enables debug logging.
@@ -53,6 +53,13 @@ agent_args: --model opus      # optional; replaces inherited args; shell-style s
 add_agent_args: --add-dir ~/x # optional; appended to inherited args
 sandbox_agent_args: --foo    # optional; like agent_args, only with --sandbox (after agent_args)
 add_sandbox_agent_args: --bar # optional; appended to inherited sandbox args
+sandbox:                      # optional; only with --sandbox, replaces the inherited block
+  allow-dir: [../shared, ~/x] #   paths relative to this devenv.yaml (~ expanded) → --allow-dir <path>
+  allow-dir-rw: data          #   → --allow-dir-rw <path>
+  profile: play_audio         #   → --profile <name>
+  open-network: example.com   #   → --open-network <host>
+add_sandbox:                  # optional; appended per option to the inherited block
+  allow-dir: ../more
 plugins:                      # optional; replaces inherited plugins
   - my-plugin                 #   bare name → <name> next to this devenv.yaml, else $AL_PLUGINS_DIR/<name> (default ~/.config/agent-launcher/plugins)
   - ../my-plugin              #   path (contains / or starts with ~) → relative to this devenv.yaml
@@ -67,12 +74,12 @@ paths:                        # optional; like vars, resolved relative to this d
 gh_account: my-gh-login       # optional; skips `gh auth switch` if unset
 ```
 
-Parsed with PyYAML. `plugins` / `add_plugins` are lists (a single string counts as a one-entry list); `vars` / `paths` are mappings of single values; all other values are single strings. An empty key (`key:`) counts as not set, so it inherits; `plugins: []` clears. See [devenv.example.yaml](devenv.example.yaml).
+Parsed with PyYAML. `plugins` / `add_plugins` are lists (a single string counts as a one-entry list); `vars` / `paths` are mappings of single values; `sandbox` / `add_sandbox` are mappings of the four options above to lists (unknown options are an error); all other values are single strings. An empty key (`key:`) counts as not set, so it inherits; `plugins: []` clears. See [devenv.example.yaml](devenv.example.yaml).
 
 ## What it runs
 
 1. `gh auth switch --user <gh_account>` (if set)
-2. The agent binary with its config directory set and `--plugin-dir <dir>` per plugin (with `--sandbox` also `--allow-dir <dir>` first, so the sandbox can read it). Order: plugin flags, `agent_args`, `sandbox_agent_args`, command-line args.
+2. The agent binary with its config directory set and `--plugin-dir <dir>` per plugin (with `--sandbox` also `--allow-dir <dir>` first, so the sandbox can read it). Order: plugin sandbox flags, `sandbox` flags, plugin flags, `agent_args`, `sandbox_agent_args`, command-line args.
 
 ## Local plugin
 
